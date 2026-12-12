@@ -80,8 +80,8 @@
             version = "0.1.0";
             src = ./.;
 
-            nativeBuildInputs = sharedNativeDeps pkgs;
-
+            nativeBuildInputs = sharedNativeDeps pkgs ++ (with pkgs; [ pkg-config ]);
+            buildInputs       = with pkgs; [ aws-lc sqlite sqlite.dev ];
             cargoLock = {
               lockFile = ./Cargo.lock;
             };
@@ -141,6 +141,8 @@
               with pkgs;
               [
                 cargo
+                cargo-outdated
+                cargo-audit
                 rustc
                 rustfmt
                 clippy
