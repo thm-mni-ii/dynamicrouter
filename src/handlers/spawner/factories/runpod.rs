@@ -72,6 +72,9 @@ fn calculate_needed_gpu(
 #[async_trait::async_trait]
 impl ModelFactory for RunpodModelFactory {
     async fn create(&self, model: &ModelRef) -> Result<DynModel, anyhow::Error> {
+        crate::handlers::spawner::backends::common::validate_model_path_and_rev(model)
+            .map_err(|e| anyhow::anyhow!("Invalid model specification: {e}"))?;
+
         let token = CONFIG.runpod_token.as_ref().ok_or(RunpodError::NoToken())?;
         let template_id = CONFIG
             .runpod_template_id
@@ -116,7 +119,7 @@ impl ModelFactory for RunpodModelFactory {
             "templateId": template_id,
             "imageName": backend.get_image(),
             "ports":"80/http",
-            "dockerArgs": backend.get_args(model, gpu_count).join(" "),
+            "dockerArgs": crate::handlers::spawner::backends::common::escape_shell_args(&backend.get_args(model, gpu_count)),
             "env": env,
         });
 

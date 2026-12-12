@@ -1,4 +1,4 @@
-use crate::db::request::save_response_body_and_tokens;
+use crate::db::request::{save_response_body_and_tokens, update_request_tokens};
 use crate::handlers::GenerationType;
 use axum::body::Body;
 use axum::http::{StatusCode, header};
@@ -121,6 +121,7 @@ pub struct ResponseLogger {
     pub prompt_tokens: i64,
     pub generation_type: GenerationType,
     pub buffer: Arc<Mutex<Vec<u8>>>,
+    pub log_body: bool,
 }
 
 fn parse_responses_api_tokens(text: &str, default_prompt_tokens: i64) -> (i64, i64, i64) {
@@ -313,6 +314,7 @@ impl Drop for ResponseLogger {
         let prompt_tokens = self.prompt_tokens;
         let generation_type = self.generation_type;
         let buffer = self.buffer.clone();
+        let log_body = self.log_body;
         tokio::spawn(async move {
             let bytes = {
                 let lock = buffer.lock().await;
@@ -320,8 +322,12 @@ impl Drop for ResponseLogger {
             };
             if let Ok(text) = String::from_utf8(bytes) {
                 let (p, c, t) = parse_tokens_from_response_for_type(&text, prompt_tokens, generation_type);
-                if let Err(e) = save_response_body_and_tokens(&id, &text, p, c, t).await {
-                    error!("Failed to save response body & tokens for request {id}: {e}");
+                if log_body {
+                    if let Err(e) = save_response_body_and_tokens(&id, &text, p, c, t).await {
+                        error!("Failed to save response body & tokens for request {id}: {e}");
+                    }
+                } else if let Err(e) = update_request_tokens(&id, p, c, t).await {
+                    error!("Failed to update request tokens for request {id}: {e}");
                 }
             } else {
                 error!("Failed to parse response body as UTF-8 for request {id}");
@@ -335,6 +341,7 @@ pub fn wrap_response_with_logging(
     request_id: String,
     prompt_tokens: i64,
     generation_type: GenerationType,
+    log_body: bool,
 ) -> ModelResponse {
     response.request_id = Some(request_id.clone());
     let buffer = Arc::new(Mutex::new(Vec::new()));
@@ -343,6 +350,7 @@ pub fn wrap_response_with_logging(
         prompt_tokens,
         generation_type,
         buffer: buffer.clone(),
+        log_body,
     };
 
     let original_body = std::mem::replace(

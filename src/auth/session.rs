@@ -271,6 +271,31 @@ impl SessionStore {
 
         removed
     }
+
+    pub async fn revoke_sessions_for_user(&self, username: &str) -> usize {
+        let mut map = self.sessions_map.write().await;
+        let before = map.len();
+        map.retain(|_, v| v.username != username);
+        let removed_in_mem = before - map.len();
+
+        let mut db_removed = 0;
+        if crate::db::connection::DB.get().is_some() {
+            let pool = crate::db::connection::get_executor();
+            if let Ok(res) = sqlx::query("DELETE FROM sessions WHERE username = ?")
+                .bind(username)
+                .execute(pool)
+                .await
+            {
+                db_removed = res.rows_affected() as usize;
+            }
+        }
+
+        removed_in_mem.max(db_removed)
+    }
+
+    pub async fn remove_sessions_for_user(&self, username: &str) -> usize {
+        self.revoke_sessions_for_user(username).await
+    }
 }
 
 pub static SESSIONS: Lazy<Arc<SessionStore>> = Lazy::new(|| Arc::new(SessionStore::new()));

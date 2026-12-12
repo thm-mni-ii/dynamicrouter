@@ -89,7 +89,7 @@ async fn async_main() {
 
         axum_server::bind_rustls(addr, conf)
             .handle(handle)
-            .serve(app.into_make_service())
+            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .await
             .unwrap();
     } else {
@@ -97,7 +97,7 @@ async fn async_main() {
 
         axum_server::bind(addr)
             .handle(handle)
-            .serve(app.into_make_service())
+            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .await
             .unwrap();
     }

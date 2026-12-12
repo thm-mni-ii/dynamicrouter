@@ -40,6 +40,7 @@ async fn get_me(user: AuthUser) -> Json<serde_json::Value> {
         "email": user.email,
         "is_admin": user.is_admin,
         "is_token_login": user.is_token_login(),
+        "is_cookie_auth": user.is_cookie_auth(),
         "token_hash": user.token_hash,
         "groups": user.groups,
         "limit_to_models": user.user.as_ref().and_then(|u| u.limit_to_models.clone()),

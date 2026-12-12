@@ -231,8 +231,8 @@ impl Handler for OpenaiHandler {
         let instance_name = format!("openai:{api_name}");
         ensure_instance_exists(&instance_name, &model_name).await?;
 
-        let logged_request_body = if CONFIG.should_log_request_body_for_user(user_log_request_body)
-        {
+        let log_body = CONFIG.should_log_request_body_for_user(user_log_request_body);
+        let logged_request_body = if log_body {
             Some(&request_body)
         } else {
             None
@@ -287,6 +287,7 @@ impl Handler for OpenaiHandler {
                     request_id,
                     prompt_tokens,
                     generation_type,
+                    log_body,
                 ))
             }
             Err(err) => {

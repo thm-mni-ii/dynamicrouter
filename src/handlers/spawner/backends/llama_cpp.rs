@@ -44,6 +44,9 @@ impl Backend for LlamaCppBackend {
     }
 
     fn get_args(&self, model: &ModelRef, _gpu_count: u8) -> Vec<String> {
+        common::validate_model_path_and_rev(model)
+            .expect("Unsafe shell characters in model path or revision");
+
         let mut args = vec![
             "--no-webui".to_string(),
             "--host".to_string(),

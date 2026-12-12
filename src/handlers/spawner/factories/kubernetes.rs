@@ -66,6 +66,9 @@ fn calculate_needed_gpu(
 #[async_trait]
 impl ModelFactory for KubernetesModelFactory {
     async fn create(&self, model: &ModelRef) -> Result<DynModel, anyhow::Error> {
+        crate::handlers::spawner::backends::common::validate_model_path_and_rev(model)
+            .map_err(|e| anyhow::anyhow!("Invalid model specification: {e}"))?;
+
         let model_str = model.to_string();
         let model_conf = get_model_config(&model_str).await.unwrap_or(None);
         let allowed_backends = model_conf.and_then(|m| match m.handler {

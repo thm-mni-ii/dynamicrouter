@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 use url::Url;
 
 pub mod secret_serde {
-    use secrecy::{ExposeSecret, SecretBox};
+    use secrecy::SecretBox;
     use serde::{Deserializer, Serializer};
+
+    pub const REDACTED_TOKEN: &str = "sk-***[redacted]";
 
     #[allow(clippy::ref_option)]
     pub fn serialize<S>(
@@ -17,7 +19,7 @@ pub mod secret_serde {
         S: Serializer,
     {
         match secret {
-            Some(s) => serializer.serialize_some(s.expose_secret()),
+            Some(_) => serializer.serialize_some(REDACTED_TOKEN),
             None => serializer.serialize_none(),
         }
     }
@@ -41,6 +43,34 @@ pub struct OpenAiApiRecord {
     pub models: Option<HashSet<String>>,
     pub timeout: Option<u32>,
     pub headers: Option<HashMap<String, String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OpenAiApiResponse {
+    pub id: String,
+    pub url: Url,
+    #[serde(default)]
+    pub token: Option<String>,
+    pub has_token: bool,
+    pub prefix: Option<String>,
+    pub models: Option<HashSet<String>>,
+    pub timeout: Option<u32>,
+    pub headers: Option<HashMap<String, String>>,
+}
+
+impl From<OpenAiApiRecord> for OpenAiApiResponse {
+    fn from(r: OpenAiApiRecord) -> Self {
+        Self {
+            id: r.id,
+            url: r.url,
+            token: r.token.as_ref().map(|_| secret_serde::REDACTED_TOKEN.to_string()),
+            has_token: r.token.is_some(),
+            prefix: r.prefix,
+            models: r.models,
+            timeout: r.timeout,
+            headers: r.headers,
+        }
+    }
 }
 
 impl Clone for OpenAiApiRecord {

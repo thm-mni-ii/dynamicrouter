@@ -1,3 +1,4 @@
+use ipnet::IpNet;
 use once_cell::sync::Lazy;
 use secrecy::SecretBox;
 use std::collections::HashSet;
@@ -45,6 +46,8 @@ pub struct EnvConfig {
     pub oidc_enabled: bool,
     pub oidc_auto_register: bool,
     pub session_ttl_secs: i64,
+    pub metrics_token: Option<String>,
+    pub trusted_proxies: Vec<IpNet>,
 }
 
 fn load_env_all() {
@@ -175,6 +178,83 @@ fn parse_list_from_env(var_names: &[&str]) -> HashSet<String> {
     }
 
     result
+}
+
+pub fn parse_trusted_proxies(raw: &str) -> Vec<IpNet> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+
+    let mut result = Vec::new();
+
+    // Check if JSON array (e.g. `["127.0.0.1/32", "10.0.0.0/8"]`)
+    if let Ok(arr) = serde_json::from_str::<Vec<String>>(trimmed) {
+        for item in arr {
+            let cleaned = item.trim().trim_matches('"').trim_matches('\'').trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            if let Ok(net) = cleaned.parse::<IpNet>() {
+                if !result.contains(&net) {
+                    result.push(net);
+                }
+            } else if let Ok(ip) = cleaned.parse::<std::net::IpAddr>() {
+                let net = IpNet::from(ip);
+                if !result.contains(&net) {
+                    result.push(net);
+                }
+            }
+        }
+        return result;
+    }
+
+    // Strip trailing comments (e.g. `# comment`)
+    let before_comment = trimmed.split('#').next().unwrap_or(trimmed);
+    let cleaned_raw = before_comment
+        .trim()
+        .trim_matches('[')
+        .trim_matches(']')
+        .trim_matches('{')
+        .trim_matches('}');
+
+    for part in cleaned_raw.split([',', ';', '\n']) {
+        for token in part.split_whitespace() {
+            let cleaned = token
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim_matches(',')
+                .trim_matches(';')
+                .trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            if let Ok(net) = cleaned.parse::<IpNet>() {
+                if !result.contains(&net) {
+                    result.push(net);
+                }
+            } else if let Ok(ip) = cleaned.parse::<std::net::IpAddr>() {
+                let net = IpNet::from(ip);
+                if !result.contains(&net) {
+                    result.push(net);
+                }
+            }
+        }
+    }
+
+    result
+}
+
+fn parse_trusted_proxies_from_env() -> Vec<IpNet> {
+    if let Ok(raw) = env::var("TRUSTED_PROXIES").or_else(|_| env::var("TRUSTED_PROXY_IPS")) {
+        parse_trusted_proxies(&raw)
+    } else {
+        vec![
+            "127.0.0.1/32".parse::<IpNet>().unwrap(),
+            "::1/128".parse::<IpNet>().unwrap(),
+        ]
+    }
 }
 
 impl EnvConfig {
@@ -352,6 +432,8 @@ impl EnvConfig {
             })
             .unwrap_or(12 * 3600); // Default to 12 hours (43,200 seconds)
 
+        let trusted_proxies = parse_trusted_proxies_from_env();
+
         EnvConfig {
             port,
             host,
@@ -381,7 +463,20 @@ impl EnvConfig {
             oidc_enabled,
             oidc_auto_register,
             session_ttl_secs,
+            metrics_token: env::var("METRICS_TOKEN")
+                .or_else(|_| env::var("PROMETHEUS_TOKEN"))
+                .or_else(|_| env::var("METRICS_BEARER_TOKEN"))
+                .or_else(|_| env::var("METRICS_AUTH_TOKEN"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            trusted_proxies,
         }
+    }
+
+    pub fn is_trusted_proxy(&self, ip: &std::net::IpAddr) -> bool {
+        let canonical_ip = ip.to_canonical();
+        self.trusted_proxies.iter().any(|net| net.contains(&canonical_ip))
     }
 
     pub fn should_log_request_body_for_user(&self, user_override: Option<bool>) -> bool {
@@ -402,3 +497,35 @@ impl EnvConfig {
 }
 
 pub static CONFIG: Lazy<EnvConfig> = Lazy::new(EnvConfig::from_env);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_trusted_proxies() {
+        // Empty or none
+        assert!(parse_trusted_proxies("").is_empty());
+        assert!(parse_trusted_proxies("none").is_empty());
+        assert!(parse_trusted_proxies("   ").is_empty());
+
+        // Comma-separated with CIDR and single IPs
+        let proxies = parse_trusted_proxies("10.0.0.0/8, 192.168.1.1, ::1");
+        assert_eq!(proxies.len(), 3);
+        assert_eq!(proxies[0], "10.0.0.0/8".parse::<IpNet>().unwrap());
+        assert_eq!(proxies[1], "192.168.1.1/32".parse::<IpNet>().unwrap());
+        assert_eq!(proxies[2], "::1/128".parse::<IpNet>().unwrap());
+
+        // Space-separated
+        let proxies2 = parse_trusted_proxies("172.16.0.0/12 10.1.2.3");
+        assert_eq!(proxies2.len(), 2);
+        assert_eq!(proxies2[0], "172.16.0.0/12".parse::<IpNet>().unwrap());
+        assert_eq!(proxies2[1], "10.1.2.3/32".parse::<IpNet>().unwrap());
+
+        // JSON array format
+        let proxies3 = parse_trusted_proxies("[\"127.0.0.1/32\", \"2001:db8::/32\"]");
+        assert_eq!(proxies3.len(), 2);
+        assert_eq!(proxies3[0], "127.0.0.1/32".parse::<IpNet>().unwrap());
+        assert_eq!(proxies3[1], "2001:db8::/32".parse::<IpNet>().unwrap());
+    }
+}

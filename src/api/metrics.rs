@@ -82,9 +82,126 @@ async fn timeseries_metrics(
     Ok(Json(json!({ "timeseries": data })))
 }
 
+use axum::extract::ConnectInfo;
+use axum::http::HeaderMap;
 use std::fmt::Write;
+use std::net::SocketAddr;
 
-pub async fn prometheus_metrics() -> impl IntoResponse {
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    if a_bytes.len() != b_bytes.len() {
+        return false;
+    }
+    let mut res = 0u8;
+    for (x, y) in a_bytes.iter().zip(b_bytes.iter()) {
+        res |= x ^ y;
+    }
+    res == 0
+}
+
+fn is_loopback(addr: &SocketAddr) -> bool {
+    let ip = addr.ip();
+    ip.is_loopback() || ip.to_canonical().is_loopback()
+}
+
+fn get_configured_metrics_token() -> Option<String> {
+    const ENV_VARS: &[&str] = &[
+        "METRICS_TOKEN",
+        "PROMETHEUS_TOKEN",
+        "METRICS_BEARER_TOKEN",
+        "METRICS_AUTH_TOKEN",
+        "PROMETHEUS_BEARER_TOKEN",
+        "PROMETHEUS_AUTH_TOKEN",
+    ];
+
+    for &var in ENV_VARS {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    crate::config::CONFIG.metrics_token.clone()
+}
+
+fn is_authorized(
+    connect_info: Option<&ConnectInfo<SocketAddr>>,
+    headers: &HeaderMap,
+) -> bool {
+    // 1. Direct connection from loopback address (127.0.0.1, ::1, etc.)
+    if let Some(ci) = connect_info {
+        if is_loopback(ci) {
+            return true;
+        }
+    }
+
+    // 2. Bearer token or header configured via environment
+    let Some(expected_token) = get_configured_metrics_token() else {
+        return false;
+    };
+
+    // Check Authorization header (Bearer <token> or <token>)
+    if let Some(auth_val) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+    {
+        let token = auth_val
+            .strip_prefix("Bearer ")
+            .or_else(|| auth_val.strip_prefix("bearer "))
+            .unwrap_or(auth_val)
+            .trim();
+        if constant_time_eq(token, &expected_token) {
+            return true;
+        }
+    }
+
+    // Check X-Metrics-Token header
+    if let Some(token_val) = headers.get("x-metrics-token").and_then(|h| h.to_str().ok()) {
+        if constant_time_eq(token_val.trim(), &expected_token) {
+            return true;
+        }
+    }
+
+    // Check X-Prometheus-Token header
+    if let Some(token_val) = headers.get("x-prometheus-token").and_then(|h| h.to_str().ok()) {
+        if constant_time_eq(token_val.trim(), &expected_token) {
+            return true;
+        }
+    }
+
+    // Check custom header if configured in METRICS_HEADER or METRICS_AUTH_HEADER
+    for var in &["METRICS_HEADER", "METRICS_AUTH_HEADER"] {
+        if let Ok(custom_header_name) = std::env::var(var) {
+            let custom_header_name = custom_header_name.trim();
+            if !custom_header_name.is_empty() {
+                if let Some(token_val) = headers.get(custom_header_name).and_then(|h| h.to_str().ok()) {
+                    let token = token_val
+                        .strip_prefix("Bearer ")
+                        .or_else(|| token_val.strip_prefix("bearer "))
+                        .unwrap_or(token_val)
+                        .trim();
+                    if constant_time_eq(token, &expected_token) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+pub async fn prometheus_metrics(
+    connect_info: axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if !is_authorized(Some(&connect_info), &headers) {
+        return (StatusCode::FORBIDDEN, "Access forbidden").into_response();
+    }
+
     let Ok(summary) = get_metrics_summary().await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Error computing metrics").into_response();
     };

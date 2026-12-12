@@ -51,6 +51,9 @@ impl Backend for SglangBackend {
     }
 
     fn get_args(&self, model: &ModelRef, gpu_count: u8) -> Vec<String> {
+        common::validate_model_path_and_rev(model)
+            .expect("Unsafe shell characters in model path or revision");
+
         let mut args = if let QuantType::Gguf(_) = model.get_quant() {
             get_gguf_download_command(model)
         } else {
@@ -62,7 +65,8 @@ impl Backend for SglangBackend {
             "sglang.launch_server".to_string(),
             "--model-path".to_string(),
             if matches!(model.get_quant(), QuantType::Gguf(_)) {
-                format!("$MODEL_PATH/{}", model.path.clone().unwrap_or_default())
+                let path = model.path.as_deref().unwrap_or_default();
+                format!("\"$MODEL_PATH/{path}\"")
             } else {
                 model.get_hf_id_with_path()
             },
@@ -110,7 +114,25 @@ impl Backend for SglangBackend {
         args.append(&mut self.model_config.arguments.clone());
 
         match model.get_quant() {
-            QuantType::Gguf(_) => vec!["bash".to_string(), "-c".to_string(), args.join(" ")],
+            QuantType::Gguf(_) => {
+                let download_prefix = args[..3].join(" ");
+                let server_args = &args[3..];
+                let server_escaped: Vec<String> = server_args
+                    .iter()
+                    .map(|arg| {
+                        if arg.starts_with("\"$MODEL_PATH") || arg.starts_with("$MODEL_PATH") {
+                            arg.clone()
+                        } else {
+                            common::escape_shell_arg(arg)
+                        }
+                    })
+                    .collect();
+                vec![
+                    "bash".to_string(),
+                    "-c".to_string(),
+                    format!("{download_prefix} {}", server_escaped.join(" ")),
+                ]
+            }
             _ => args,
         }
     }

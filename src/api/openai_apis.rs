@@ -1,6 +1,7 @@
 use crate::auth::AdminUser;
 use crate::db::openai_api::{
-    OpenAiApiRecord, create_openai_api, delete_openai_api, get_all_openai_apis, get_openai_api,
+    OpenAiApiRecord, OpenAiApiResponse, create_openai_api, delete_openai_api, get_all_openai_apis,
+    get_openai_api, secret_serde,
 };
 use axum::extract::Path;
 use axum::http::StatusCode;
@@ -25,7 +26,8 @@ async fn list_openai_apis(
         )
     })?;
 
-    Ok(Json(json!({ "openai_apis": apis })))
+    let responses: Vec<OpenAiApiResponse> = apis.into_iter().map(OpenAiApiResponse::from).collect();
+    Ok(Json(json!({ "openai_apis": responses })))
 }
 
 async fn get_single_api(
@@ -40,7 +42,7 @@ async fn get_single_api(
     })?;
 
     if let Some(a) = api {
-        Ok(Json(json!(a)))
+        Ok(Json(json!(OpenAiApiResponse::from(a))))
     } else {
         Err((
             StatusCode::NOT_FOUND,
@@ -53,10 +55,22 @@ async fn create_new_api(
     _admin: AdminUser,
     Json(payload): Json<OpenAiApiRecord>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
+    let token = match &payload.token {
+        Some(t) => {
+            let s = t.expose_secret();
+            if s == secret_serde::REDACTED_TOKEN || s.is_empty() {
+                None
+            } else {
+                Some(s.as_str())
+            }
+        }
+        None => None,
+    };
+
     create_openai_api(
         &payload.id,
         payload.url.as_str(),
-        payload.token.as_ref().map(|t| t.expose_secret().as_str()),
+        token,
         payload.prefix.as_deref(),
         payload.models.as_ref(),
         payload.timeout,
@@ -87,10 +101,40 @@ async fn update_api(
     Path(id): Path<String>,
     Json(payload): Json<OpenAiApiRecord>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let existing = get_openai_api(&id).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed to fetch existing OpenAI API: {e}") })),
+        )
+    })?;
+
+    let effective_token = match &payload.token {
+        Some(t) => {
+            let s = t.expose_secret();
+            if s == secret_serde::REDACTED_TOKEN {
+                // Placeholder preserved, keep existing token
+                existing
+                    .as_ref()
+                    .and_then(|e| e.token.as_ref().map(|et| et.expose_secret().clone()))
+            } else if s.is_empty() {
+                // Explicitly emptied token
+                None
+            } else {
+                Some(s.clone())
+            }
+        }
+        None => {
+            // Token omitted or null: preserve existing token if any
+            existing
+                .as_ref()
+                .and_then(|e| e.token.as_ref().map(|et| et.expose_secret().clone()))
+        }
+    };
+
     create_openai_api(
         &id,
         payload.url.as_str(),
-        payload.token.as_ref().map(|t| t.expose_secret().as_str()),
+        effective_token.as_deref(),
         payload.prefix.as_deref(),
         payload.models.as_ref(),
         payload.timeout,

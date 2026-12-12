@@ -47,6 +47,9 @@ impl Backend for TgiBackend {
     }
 
     fn get_args(&self, model: &ModelRef, _gpu_count: u8) -> Vec<String> {
+        common::validate_model_path_and_rev(model)
+            .expect("Unsafe shell characters in model path or revision");
+
         let mut args = Vec::new();
         args.append(&mut vec!["--model-id".to_string(), model.get_hf_id()]);
 

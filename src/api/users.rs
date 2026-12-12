@@ -179,16 +179,19 @@ async fn update_existing_user(
         )
     })?;
 
-    if existing.is_none() {
+    let Some(existing_user) = existing else {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "error": format!("User '{username}' not found") })),
         ));
-    }
+    };
 
     let is_admin = payload
         .is_admin
-        .unwrap_or_else(|| existing.as_ref().is_some_and(|u| u.is_admin));
+        .unwrap_or(existing_user.is_admin);
+
+    let is_admin_changed = payload.is_admin.is_some_and(|a| a != existing_user.is_admin);
+    let models_changed = payload.limit_to_models != existing_user.limit_to_models;
 
     create_user(
         &username,
@@ -204,6 +207,10 @@ async fn update_existing_user(
             Json(json!({ "error": format!("Failed to update user: {e}") })),
         )
     })?;
+
+    if is_admin_changed || models_changed {
+        crate::auth::session::SESSIONS.revoke_sessions_for_user(&username).await;
+    }
 
     if let Some(rules) = payload.rate_limits {
         delete_rate_limits_for_user(&username).await.ok();
@@ -235,6 +242,7 @@ async fn remove_user(
     Path(username): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     delete_rate_limits_for_user(&username).await.ok();
+    crate::auth::session::SESSIONS.revoke_sessions_for_user(&username).await;
     let deleted = delete_user(&username).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

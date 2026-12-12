@@ -228,6 +228,17 @@ impl OidcClient {
     }
 }
 
+/// Decodes the payload portion of a JWT without verifying cryptographic signatures.
+///
+/// # Security Warning
+/// **NEVER** use this function for authenticating incoming HTTP requests or verifying identity!
+/// It does not verify cryptographic signatures, token expiration (`exp`), issuer (`iss`),
+/// or audience (`aud`). Using unverified claims for request authentication is an authentication
+/// bypass vulnerability (SEC-001).
+///
+/// This helper is strictly intended for inspecting claims in an `id_token` that has already
+/// been securely obtained directly from an OpenID Connect provider's token endpoint over a
+/// verified TLS backchannel during the authorization code exchange (RFC 6749 / OpenID Connect Core 1.0).
 pub fn decode_jwt_payload_unverified(jwt: &str) -> Option<serde_json::Value> {
     let parts: Vec<&str> = jwt.split('.').collect();
     if parts.len() < 2 {

@@ -50,11 +50,23 @@ impl FromStr for ModelRef {
             .ok_or(ModelRefParseError::InvalidModelRef())?
             .as_str()
             .to_string();
+        let rev = res.get(3).map(|m| m.as_str().to_string());
+        if let Some(ref r) = rev {
+            if !Self::is_safe_path_or_rev(r) {
+                return Err(ModelRefParseError::InvalidModelRef());
+            }
+        }
+        let path = res.get(4).map(|m| m.as_str().to_string());
+        if let Some(ref p) = path {
+            if !Self::is_safe_path_or_rev(p) {
+                return Err(ModelRefParseError::InvalidModelRef());
+            }
+        }
         Ok(ModelRef {
             org,
             repo,
-            rev: res.get(3).map(|m| m.as_str().to_string()),
-            path: res.get(4).map(|m| m.as_str().to_string()),
+            rev,
+            path,
             param_count: res.get(5).map(|m| m.as_str().parse()).transpose()?,
             quant: res.get(6).map(|m| m.as_str().parse()).transpose()?,
             param_count_inferred: res
@@ -81,6 +93,27 @@ impl FromStr for ModelRef {
 }
 
 impl ModelRef {
+    pub fn is_safe_path_or_rev(s: &str) -> bool {
+        !s.is_empty()
+            && !s.contains("..")
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || c == '/')
+    }
+
+    pub fn validate_path_and_rev(&self) -> Result<(), &'static str> {
+        if let Some(ref rev) = self.rev {
+            if !Self::is_safe_path_or_rev(rev) {
+                return Err("model revision contains unsafe shell characters");
+            }
+        }
+        if let Some(ref path) = self.path {
+            if !Self::is_safe_path_or_rev(path) {
+                return Err("model path contains unsafe shell characters");
+            }
+        }
+        Ok(())
+    }
+
     pub fn get_hf_id(&self) -> String {
         if self.org.is_empty() {
             self.repo.clone()
@@ -367,4 +400,50 @@ pub enum ModelSizeError {
     GetParameter(),
     #[error("missing storage size")]
     GetStorageSize(),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_model_ref_valid_parsing() {
+        let m: ModelRef = "meta-llama/Llama-2-7b".parse().unwrap();
+        assert_eq!(m.org, "meta-llama");
+        assert_eq!(m.repo, "Llama-2-7b");
+        assert_eq!(m.rev, None);
+        assert_eq!(m.path, None);
+
+        let m: ModelRef = "meta-llama/Llama-2-7b:main/model.gguf@G4".parse().unwrap();
+        assert_eq!(m.org, "meta-llama");
+        assert_eq!(m.repo, "Llama-2-7b");
+        assert_eq!(m.rev.as_deref(), Some("main"));
+        assert_eq!(m.path.as_deref(), Some("model.gguf"));
+        assert_eq!(m.quant, Some(QuantType::Gguf(4)));
+    }
+
+    #[test]
+    fn test_model_ref_rejects_unsafe_rev() {
+        assert!("meta-llama/Llama-2-7b:main;rm -rf /".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:$(id)".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:`id`".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:v1.0)evil".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:v1.0&&evil".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:v1.0|evil".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:v1.0>evil".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:v 1.0".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b:..".parse::<ModelRef>().is_err());
+    }
+
+    #[test]
+    fn test_model_ref_rejects_unsafe_path() {
+        assert!("meta-llama/Llama-2-7b/model.gguf;cat /etc/passwd".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/model.gguf)evil".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/$(whoami)".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/`whoami`".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/model.gguf&&id".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/model.gguf|id".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/model name.gguf".parse::<ModelRef>().is_err());
+        assert!("meta-llama/Llama-2-7b/../../etc/passwd".parse::<ModelRef>().is_err());
+    }
 }

@@ -3,8 +3,7 @@ use crate::db::alias::resolve_alias;
 use crate::db::model::{get_exact_model_config, get_model_config};
 use crate::db::openai_api::get_all_openai_apis;
 use crate::db::user::{
-    User, UserToken, get_user_and_token_by_token_hash, get_user_by_token_hash, hash_token,
-    normalize_token_secret,
+    User, UserToken, get_user_and_token_by_token_hash, hash_token,
 };
 use crate::handlers::{GenerationType, Handler, get_handler};
 use crate::utils::ModelRef;
@@ -214,54 +213,6 @@ pub async fn check_token_auth_with_ip(
         return TokenAuthResult::Valid {
             user,
             token: Some(user_token),
-            groups,
-        };
-    }
-
-    // 2. Check unhashed / legacy token in DB
-    let normalized = normalize_token_secret(raw_token);
-    if let Ok(Some((mut user, user_token))) = get_user_and_token_by_token_hash(normalized).await {
-        if user.is_expired() {
-            return TokenAuthResult::UserExpired(user.username);
-        }
-        if user_token.is_expired() {
-            return TokenAuthResult::TokenExpired(
-                user_token
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| user_token.preview_display()),
-            );
-        }
-        if !user_token.is_ip_allowed(client_ip) {
-            return TokenAuthResult::IpForbidden(format!(
-                "Client IP {:?} is not allowed for this token",
-                client_ip
-            ));
-        }
-        let groups = crate::db::group::get_user_groups(&user.username)
-            .await
-            .unwrap_or_default();
-        user.is_admin =
-            user.is_admin || crate::config::CONFIG.is_user_admin_by_config(&user.username);
-        return TokenAuthResult::Valid {
-            user,
-            token: Some(user_token),
-            groups,
-        };
-    }
-
-    if let Ok(Some(mut user)) = get_user_by_token_hash(raw_token).await {
-        if user.is_expired() {
-            return TokenAuthResult::UserExpired(user.username);
-        }
-        let groups = crate::db::group::get_user_groups(&user.username)
-            .await
-            .unwrap_or_default();
-        user.is_admin =
-            user.is_admin || crate::config::CONFIG.is_user_admin_by_config(&user.username);
-        return TokenAuthResult::Valid {
-            user,
-            token: None,
             groups,
         };
     }

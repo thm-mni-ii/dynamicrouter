@@ -195,7 +195,8 @@ impl Handler for SpawnerHandler {
                 })?;
             self.model_factory.restore(&instance.data).await?
         };
-        let request_body = if CONFIG.should_log_request_body_for_user(user_log_request_body) {
+        let log_body = CONFIG.should_log_request_body_for_user(user_log_request_body);
+        let request_body = if log_body {
             Some(request)
         } else {
             None
@@ -225,6 +226,7 @@ impl Handler for SpawnerHandler {
                 request_id,
                 prompt_tokens,
                 generation_type,
+                log_body,
             )),
             Err(err) => Err(err),
         };

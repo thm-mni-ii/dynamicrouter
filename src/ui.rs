@@ -6,7 +6,7 @@ use axum::routing::get;
 use axum::Router;
 use rust_embed::RustEmbed;
 
-pub const CSP_VALUE: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';";
+pub const CSP_VALUE: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-6pioB15+Rtk2RIywY4E+WGy0MuXwEpN8Jl0vv3yLJvE=' 'sha256-YdROuHY2ZQSaONNhYOEtw1VIGhFbVlaf3kgZP+QseKI='; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';";
 
 #[derive(RustEmbed)]
 #[folder = "ui/dist/"]

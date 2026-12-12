@@ -315,6 +315,7 @@ pub async fn create_user(
 
 pub async fn delete_user(username: &str) -> Result<bool, anyhow::Error> {
     delete_rate_limits_for_user(username).await.ok();
+    crate::auth::session::SESSIONS.revoke_sessions_for_user(username).await;
     let res = sqlx::query("DELETE FROM users WHERE username = ?")
         .bind(username)
         .execute(get_executor())
