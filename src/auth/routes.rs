@@ -939,7 +939,7 @@ async fn handle_callback(
         .unwrap_or("oidc_user")
         .to_string();
 
-    // Check admin status against all potential identifier claims
+    // Check admin status against immutable identifier claims (sub, email, preferred_username)
     let config_admin = CONFIG.is_user_admin_by_config(&username)
         || preferred_username
             .as_deref()
@@ -949,10 +949,7 @@ async fn handle_callback(
             .is_some_and(|e| CONFIG.is_user_admin_by_config(e))
         || sub
             .as_deref()
-            .is_some_and(|s| CONFIG.is_user_admin_by_config(s))
-        || name
-            .as_deref()
-            .is_some_and(|n| CONFIG.is_user_admin_by_config(n));
+            .is_some_and(|s| CONFIG.is_user_admin_by_config(s));
 
     // Check admin status against roles (case-insensitively)
     let role_admin = roles.iter().any(|r| {
